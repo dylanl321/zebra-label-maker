@@ -10,7 +10,7 @@ import socket
 import os
 import mimetypes
 import logging
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
@@ -34,6 +34,8 @@ MIME_TYPES = {
 
 
 class Handler(BaseHTTPRequestHandler):
+    # A client that connects and never sends a request must not freeze the server.
+    timeout = 20
 
     def do_OPTIONS(self):
         self.send_response(200)
@@ -153,7 +155,7 @@ if __name__ == '__main__':
     if not STATIC_DIR.is_dir():
         log.error(f'Static directory not found: {STATIC_DIR}')
         exit(1)
-    server = HTTPServer(('0.0.0.0', LISTEN_PORT), Handler)
+    server = ThreadingHTTPServer(('0.0.0.0', LISTEN_PORT), Handler)
     log.info(f'Zebra Label Maker serving on http://0.0.0.0:{LISTEN_PORT}')
     log.info(f'Static files: {STATIC_DIR}')
     log.info(f'Default printer: {DEFAULT_PRINTER_IP}:{DEFAULT_PRINTER_PORT}')
