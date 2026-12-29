@@ -60,6 +60,14 @@ For direct printing to a Zebra printer on your network:
 
 The print server listens on `http://localhost:5555` and forwards ZPL to your printer via raw TCP on port 9100.
 
+## Print Label Tool (MCP)
+
+`label_tool.py` runs inside the same container and lets an AI assistant print 2" × 1" name labels. It has two tools: `print_label` (text, copies) and `printer_status`.
+
+- Address: `http://<server>:5556/mcp` (Streamable HTTP). Change the port with `MCP_PORT`.
+- It has no sign-in of its own. Publish port 5556 on the home network only, and reach it through a gateway that has one.
+- Tests, with a fake printer: `python3 -m unittest test_label_tool`
+
 ## Label Size Presets
 
 - 2.25" × 1.25" (Standard)
