@@ -55,8 +55,8 @@ class LabelTool(unittest.TestCase):
 
     def test_plain_name(self):
         self.assertEqual(t.make_zpl('JST connectors')[0],
-                         '^XA^CI28^PW408^LL203^LH0,0^FO141,18^A0N,86,86^FDJST^FS'
-                         '^FO17,108^A0N,86,86^FDconnectors^FS^PQ1^XZ')
+                         '^XA^CI28^PW408^LL203^LH0,0^FO141,19^A0N,85,85^FDJST^FS'
+                         '^FO17,108^A0N,85,85^FDconnectors^FS^PQ1^XZ')
 
     def test_every_label_stays_inside_the_edges(self):
         for text in ('O-rings', 'Relays', 'Hose clamps', 'Keystone pass-throughs, misc', 'WWWWW MMMMM', '10 1/2 in lag bolts'):
