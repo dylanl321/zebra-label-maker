@@ -22,16 +22,23 @@ MCP_PORT = int(os.environ.get('MCP_PORT', '5556'))
 
 W, H = 408, 203          # 2 x 1 in at 203 dpi
 MAX_COPIES = 20
+GAP = 4                  # between lines
 MIN_SIZE = 34            # smaller letters than this are hard to read from a step away
 VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 
-# Letter widths of Liberation Sans Bold / Arial Bold, per 1000 units, for characters 32 to 126.
+# Advance widths of the printer's own font (^A0) per 1000 units of size, for characters 32 to 126.
 WIDTHS = [
-    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556,
-    556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778,
-    722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333,
-    278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
-    611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584]
+    294, 294, 480, 480, 480, 903, 608, 294, 294, 294, 480, 903, 294, 903, 294, 294, 480, 480, 480, 480,
+    480, 480, 480, 480, 480, 480, 294, 294, 995, 903, 995, 442, 903, 553, 553, 534, 589, 497, 497, 589,
+    608, 277, 442, 553, 480, 755, 608, 572, 553, 572, 589, 534, 497, 608, 534, 811, 553, 553, 497, 294,
+    480, 294, 497, 497, 294, 461, 497, 442, 497, 480, 277, 497, 497, 258, 258, 442, 258, 755, 497, 480,
+    497, 497, 331, 423, 277, 497, 442, 664, 442, 442, 386, 497, 497, 497, 995]
+
+STYLES = ('auto', 'plain', 'size', 'shelf')
+# "3 in", "1.5 inch", "1 1/4 in", "5/16 in", "10 mm" at the start of the text
+SIZE = re.compile(r'(?:(?P<whole>\d{1,3}(?:\.\d{1,3})?)(?:[ -](?=\d+/))?)?(?:(?P<top>\d{1,2})/(?P<bottom>\d{1,2}))?'
+                  r'(?:[ -]?(?P<unit>inches|inch|in|mm)\b\.?| ?(?P<mark>"))\s+(?P<name>\S.*)', re.I)
+HARDWARE = re.compile(r'\b(screw|nail|bolt|nut|washer|anchor|brad|staple|tack|rivet|lag)s?\b', re.I)
 
 
 class LabelError(Exception):
@@ -44,23 +51,68 @@ def text_width(text):
     return sum(WIDTHS[ord(c) - 32] if 32 <= ord(c) < 127 else 722 for c in text) / 1000
 
 
-def fit(text):
+def fit(text, width, height, largest):
     """Break the text into up to 3 lines so that the letters come out as large as possible."""
-    words, best, best_score = text.split(), None, 0
+    words, best, best_score = text.split(), (0, []), 0
     for breaks in range(min(3, len(words))):
         for cut in combinations(range(1, len(words)), breaks):
             edges = [0, *cut, len(words)]
             lines = [' '.join(words[a:b]) for a, b in zip(edges, edges[1:])]
             widest = max(map(text_width, lines))
-            size = min(120, int(376 / (widest * .86)), (190 - 6 * breaks) // (breaks + 1))
+            size = min(largest, int(width / widest), (height - GAP * breaks) // (breaks + 1))
             # prefer to break after a comma, and to use fewer lines
-            score = size * (1 - .08 * sum(', ' in line for line in lines)) - .01 * breaks
+            score = size * (1 - .08 * sum(', ' in line for line in lines) - .05 * breaks)
             if score > best_score:
                 best, best_score = (size, lines), score
     return best
 
 
-def make_zpl(text, copies=1):
+def field(x, y, size, text, room=0, white=False):
+    """One line of text, centered if room is given. White text only shows on black drawn before it."""
+    if room:
+        x += max(0, round((room - text_width(text) * size) / 2))
+    return f'^FO{x},{y}^A0N,{size},{size}{"^FR" if white else ""}^FD{text}^FS'
+
+
+def block(x, size, lines, room=0, white=False):
+    # Letters sit high in their line, so the block goes a little lower than the middle.
+    y = (H - (len(lines) * size + (len(lines) - 1) * GAP)) // 2 + size // 16
+    return ''.join(field(x, y + i * (size + GAP), size, line, room, white) for i, line in enumerate(lines))
+
+
+def name_label(text, shelf=False):
+    """The name in the middle. Shelf labels are white on black, so they stand out from the bins."""
+    size, lines = fit(text, 376, 186, 110)
+    return size, lines, (f'^FO0,0^GB{W},{H},{H}^FS' if shelf else '') + block(0, size, lines, W, shelf)
+
+
+def size_label(match):
+    """The size in a black block on the left, then the name."""
+    whole, top, bottom = match['whole'], match['top'], match['bottom']
+    name = match['name'][0].upper() + match['name'][1:]
+    unit = 'mm' if (match['unit'] or '').lower() == 'mm' else 'inch'
+    box = 152
+    zpl = f'^FO0,0^GB{box},{H},{box}^FS'
+    if top:
+        # the fraction is stacked, with the whole number in front of it
+        room = box if not whole else 66
+        x, small = box - room, 62 if not whole else 58
+        bar = int(max(text_width(top), text_width(bottom)) * small) + 8
+        if whole:
+            big = min(110, int(72 / text_width(whole)))
+            zpl += field(8, 76 - big // 2, big, whole, 76, True)
+        zpl += field(x, 14, small, top, room, True) + field(x, 82, small, bottom, room, True)
+        zpl += f'^FO{x + (room - bar) // 2},74^GB{bar},5,5,W^FS'
+    else:
+        big = min(130, int(132 / text_width(whole)))
+        zpl += field(0, 80 - big // 2, big, whole, box, True)
+    zpl += field(0, 148, 44, unit, box, True)
+    size, lines = fit(name, 226, 186, 84)
+    said = f'{whole or ""}{" " if whole and top else ""}{top + "/" + bottom if top else ""} {unit}'
+    return size, [said, *lines], zpl + block(168, size, lines)
+
+
+def make_zpl(text, copies=1, style='auto'):
     if not isinstance(text, str) or not text.strip():
         raise LabelError('The label text is empty.')
     text = ' '.join(text.split())
@@ -68,16 +120,25 @@ def make_zpl(text, copies=1):
         raise LabelError('The label text can\'t contain ^, ~ or \\.')
     if isinstance(copies, bool) or not isinstance(copies, int) or not 1 <= copies <= MAX_COPIES:
         raise LabelError(f'Copies must be a whole number from 1 to {MAX_COPIES}.')
+    if style not in STYLES:
+        raise LabelError(f'Style must be one of {", ".join(STYLES)}.')
+    too_long = LabelError('The text is too long to read on a 2 x 1 inch label. Shorten it.')
     # Bounded before fit(), whose work grows with the square of the number of words.
-    size, lines = fit(text) if len(text) <= 120 else (0, [])
+    if len(text) > 120:
+        raise too_long
+    match = SIZE.fullmatch(text)
+    if match and not (match['whole'] or match['top']):
+        match = None
+    if style == 'size' and not match:
+        raise LabelError('A size label must start with the size, for example "3 in black deck screws".')
+    size = 0
+    if style == 'size' or style == 'auto' and match and HARDWARE.search(match['name']):
+        size, lines, zpl = size_label(match)
+    if size < MIN_SIZE and style != 'size':
+        size, lines, zpl = name_label(text, style == 'shelf')
     if size < MIN_SIZE:
-        raise LabelError('The text is too long to read on a 2 x 1 inch label. Shorten it.')
-    y = (H - (len(lines) * size + (len(lines) - 1) * 6)) // 2
-    zpl = f'^XA^CI28^PW{W}^LL{H}^LH0,0'
-    for line in lines:
-        zpl += f'^FO0,{y}^A0N,{size},{size}^FB{W},1,0,C^FD{line}^FS'
-        y += size + 6
-    return zpl + f'^PQ{copies}^XZ', lines
+        raise too_long
+    return f'^XA^CI28^PW{W}^LL{H}^LH0,0{zpl}^PQ{copies}^XZ', lines
 
 
 # ---------- printer ----------
@@ -136,8 +197,8 @@ def printer_status():
 print_lock = threading.Lock()
 
 
-def print_label(text, copies=1):
-    zpl, lines = make_zpl(text, copies)
+def print_label(text, copies=1, style='auto'):
+    zpl, lines = make_zpl(text, copies, style)
     with print_lock:
         with connect() as sock:
             problems, paused, before = read_state(sock)
@@ -171,15 +232,21 @@ TOOLS = [
     {
         'name': 'print_label',
         'title': 'Print label',
-        'description': 'Print a name on a 2 x 1 inch label on the Zebra label printer, in large centered bold '
-                       'letters. Line breaks and letter size are chosen automatically. Prints right away and '
-                       'returns once the labels are out, or says what is wrong with the printer. '
-                       'Call it once for each different label.',
+        'description': 'Print a name on a 2 x 1 inch label on the Zebra label printer, in large bold letters. '
+                       'Line breaks and letter size are chosen automatically. For screws, nails and other '
+                       'hardware, start the text with the size, for example "1 1/4 in gray deck screws", and '
+                       'the size prints large in a black block. For the edge of a shelf, set style to "shelf". '
+                       'Prints right away and returns once the labels are out, or says what is wrong with the '
+                       'printer. Call it once for each different label.',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'text': {'type': 'string', 'description': 'The words on the label, for example "Hose clamps".'},
                 'copies': {'type': 'integer', 'minimum': 1, 'maximum': MAX_COPIES, 'default': 1},
+                'style': {'type': 'string', 'enum': list(STYLES), 'default': 'auto',
+                          'description': 'auto: size block for hardware that starts with a size, otherwise a '
+                                         'plain name. plain: always just the name. size: always the size '
+                                         'block. shelf: white on black, for shelf edges.'},
             },
             'required': ['text'],
             'additionalProperties': False,

@@ -62,9 +62,10 @@ The print server listens on `http://localhost:5555` and forwards ZPL to your pri
 
 ## Print Label Tool (MCP)
 
-`label_tool.py` runs inside the same container and lets an AI assistant print 2" × 1" name labels. It has two tools: `print_label` (text, copies) and `printer_status`.
+`label_tool.py` runs inside the same container and lets an AI assistant print 2" × 1" name labels. It has two tools: `print_label` (text, copies, style) and `printer_status`.
 
 - Address: `http://<server>:5556/mcp` (Streamable HTTP). Change the port with `MCP_PORT`.
+- Styles: `auto` (the default) puts the size in a black block when the text is hardware that starts with a size, such as `1 1/4 in gray deck screws`, and prints a plain name otherwise. `plain` and `size` force one or the other. `shelf` is white on black, for shelf edges.
 - It has no sign-in of its own. Publish port 5556 on the home network only, and reach it through a gateway that has one.
 - Tests, with a fake printer: `python3 -m unittest test_label_tool`
 
