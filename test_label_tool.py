@@ -1,5 +1,6 @@
 """python3 -m unittest test_label_tool    (uses a fake printer, prints nothing)"""
 import json
+import re
 import socket
 import threading
 import unittest
@@ -52,10 +53,42 @@ class LabelTool(unittest.TestCase):
                       'params': {'name': 'print_label', 'arguments': args}})['result']
         return r['isError'], r['content'][0]['text']
 
-    def test_same_layout_as_the_labels_already_on_the_bins(self):
+    def test_plain_name(self):
         self.assertEqual(t.make_zpl('JST connectors')[0],
-                         '^XA^CI28^PW408^LL203^LH0,0^FO0,17^A0N,81,81^FB408,1,0,C^FDJST^FS'
-                         '^FO0,104^A0N,81,81^FB408,1,0,C^FDconnectors^FS^PQ1^XZ')
+                         '^XA^CI28^PW408^LL203^LH0,0^FO141,19^A0N,85,85^FDJST^FS'
+                         '^FO17,108^A0N,85,85^FDconnectors^FS^PQ1^XZ')
+
+    def test_every_label_stays_inside_the_edges(self):
+        for text in ('O-rings', 'Relays', 'Hose clamps', 'Keystone pass-throughs, misc', 'WWWWW MMMMM', '10 1/2 in lag bolts'):
+            for style in ('auto', 'shelf'):
+                zpl = t.make_zpl(text, style=style)[0]
+                self.assertNotIn('^FB', zpl)     # a line too wide for ^FB prints its end on top of itself
+                for x, y, size, words in re.findall(r'\^FO(\d+),(\d+)\^A0N,(\d+),\d+(?:\^FR)?\^FD(.*?)\^FS', zpl):
+                    self.assertLessEqual(int(x) + t.text_width(words) * int(size), 400, words)
+                    self.assertLessEqual(int(y) + int(size), 203, words)
+
+    def test_hardware_gets_a_size_block(self):
+        for text, lines in {'3 in black deck screws': ['3 inch', 'Black', 'deck', 'screws'],
+                            '1 1/4 in gray deck screws': ['1 1/4 inch', 'Gray deck', 'screws'],
+                            '1-1/4" gray deck screws': ['1 1/4 inch', 'Gray deck', 'screws'],
+                            '1.5 inch common nails': ['1.5 inch', 'Common', 'nails'],
+                            '5/16 in toggle bolts': ['5/16 inch', 'Toggle', 'bolts'],
+                            '10 mm washers': ['10 mm', 'Washers']}.items():
+            zpl, got = t.make_zpl(text)
+            self.assertEqual(got, lines)
+            self.assertIn('^GB152,203,152^FS', zpl)
+
+    def test_other_names_stay_plain(self):
+        for text in ('Hose clamps', '4 in duct parts', '220V cable, dryer cords', 'Cat 6 keystone jacks',
+                     '3 in one oil', 'Deck screws', 'in screws'):
+            self.assertNotIn('^GB', t.make_zpl(text)[0], text)
+        self.assertNotIn('^GB', t.make_zpl('3 in zinc screws', style='plain')[0])
+        self.assertIn('^GB152', t.make_zpl('4 in duct parts', style='size')[0])
+
+    def test_shelf_is_white_on_black(self):
+        zpl = t.make_zpl('Plumbing and garden', style='shelf')[0]
+        self.assertIn('^FO0,0^GB408,203,203^FS', zpl)
+        self.assertEqual(zpl.count('^FR'), 2)
 
     def test_prints_copies(self):
         s = self.printer()
@@ -86,7 +119,8 @@ class LabelTool(unittest.TestCase):
         s = self.printer()
         for args in ({'text': ' '}, {'text': '^XA'}, {'text': 'a', 'copies': 0}, {'text': 'a', 'copies': 21},
                      {'text': 'a', 'copies': True}, {'text': 'word ' * 24}, {'text': 'a ' * 5000}, {'text': 5}, {},
-                     {'text': 'a', 'x': 1}):
+                     {'text': 'a', 'x': 1}, {'text': 'a', 'style': 'neon'},
+                     {'text': 'Hose clamps', 'style': 'size'}):
             self.assertTrue(self.call(**args)[0], args)
         self.assertEqual(s['jobs'], [])
 
