@@ -13,6 +13,8 @@ import logging
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
+import label_tool
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 log = logging.getLogger('zebra')
 
@@ -159,6 +161,7 @@ if __name__ == '__main__':
     log.info(f'Zebra Label Maker serving on http://0.0.0.0:{LISTEN_PORT}')
     log.info(f'Static files: {STATIC_DIR}')
     log.info(f'Default printer: {DEFAULT_PRINTER_IP}:{DEFAULT_PRINTER_PORT}')
+    label_tool.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
